@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { UserFacingError } from '../src/errors.js';
 import { handleCheckLabel, handleGenerateRecipe, parseRecipeRequest, ZERO_LIST } from '../src/pantry.js';
-import { handleMatchFilms, parseLines } from '../src/movi-match.js';
+import { MatchSchema, handleMatchFilms, parseLines } from '../src/movi-match.js';
 import { aggregate, scoreFor, scoresOf } from '../src/movi-stats.js';
 import { fakeAnswer } from './fake-model.js';
-import { publicError } from '../src/ai.js';
+import { claudeAsk, metered, publicError } from '../src/ai.js';
 import { ALLERGENS, CARBS, CUISINES, DishTagsSchema, MenuReadSchema, callerKey, handleReadMenu, handleShareSession, parseReadRequest } from '../src/palette.js';
 
-function fakeDeps(app, { perUser = 2, total = 100, fail = false } = {}) {
+function fakeDeps(app, { perUser = 2, total = 100, fail = false, failBilled = false } = {}) {
   const counts = new Map(), calls = [];
   const k = (a, uid) => `${a}:${uid}`;
   return {
@@ -19,6 +19,7 @@ function fakeDeps(app, { perUser = 2, total = 100, fail = false } = {}) {
     async ask(args) {
       calls.push(args);
       if (fail) throw Object.assign(new Error('overloaded'), { status: 529 });
+      if (failBilled) throw Object.assign(new UserFacingError('internal', 'The answer was cut off. Try again.'), { billed: true });
       return structuredClone(fakeAnswer(args.schema, app));
     },
     meter: {
@@ -163,6 +164,14 @@ test('palette: a failed reading is refunded', async () => {
   await assert.rejects(handleReadMenu('u1', { text: 'menu' }, d));
   assert.equal(d.counts.get('palette:u1'), 0);
 });
+test('palette: a reading the API billed (cut off, declined, malformed) still counts, so the caps bound spend', async () => {
+  const d = fakeDeps('palette', { perUser: 2, failBilled: true });
+  await assert.rejects(handleReadMenu('u1', { text: 'menu' }, d), code('internal'));
+  await assert.rejects(handleReadMenu('u1', { text: 'menu' }, d), code('internal'));
+  await assert.rejects(handleReadMenu('u1', { text: 'menu' }, d), code('resource-exhausted'));
+  assert.equal(d.calls.length, 2);
+  assert.equal(d.counts.get('palette:u1'), 2);
+});
 test('palette: the per-person daily cap is 10 (as on the site), with a global daily cap', async () => {
   const env = readFileSync(new URL('../.env', import.meta.url), 'utf8');
   assert.match(env, /^PALETTE_DAILY_PER_USER=10$/m); // matches DAILY_SCAN_LIMIT in the mypalette site (js/cloud.js)
@@ -201,3 +210,25 @@ test('palette: consented sessions are validated, anonymous, capped and can be wi
   assert.equal(callerKey('u9', '1.2.3.4', 'd1'), 'u-u9');
 });
 
+// ───────── refunds: only for calls the API did not bill ─────────
+const reply = (status, body) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'request-id': 'req_test' } });
+const message = (stop, text) => ({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: stop, stop_sequence: null,
+  content: [{ type: 'text', text }], usage: { input_tokens: 10, output_tokens: 20 } });
+const askWith = (fetch) => claudeAsk({ apiKey: 'test', fetch })({ model: 'claude-opus-5-5', effort: 'medium', schema: MatchSchema, system: 's', content: 'c', maxTokens: 100 });
+test('ai: answers that were billed are marked so they are not refunded; HTTP errors are not', async () => {
+  await assert.rejects(askWith(reply(200, message('max_tokens', '{"results":['))), (e) => e.billed === true); // the SDK's parser fails first
+  await assert.rejects(askWith(reply(200, message('refusal', ''))), (e) => e.billed === true);
+  await assert.rejects(askWith(reply(200, message('refusal', '{"results":[]}'))), (e) => e.billed === true && e.code === 'failed-precondition');
+  await assert.rejects(askWith(reply(200, message('end_turn', 'not json'))), (e) => e.billed === true);
+  await assert.rejects(askWith(reply(400, { type: 'error', error: { type: 'invalid_request_error', message: 'bad' } })), (e) => !e.billed && e.status === 400);
+  assert.deepEqual(await askWith(reply(200, message('end_turn', '{"results":[]}'))), { results: [] });
+});
+test('ai: metered refunds to the day the request was counted on, and only unbilled failures', async () => {
+  const refunds = [];
+  const meter = { async consume() { return { used: 1, limit: 5, day: '2026-01-01' }; }, async refund(app, uid, day) { refunds.push([app, uid, day]); } };
+  const ok = await metered({ app: 'a', uid: 'u', limits: {}, meter }, async () => 1);
+  assert.deepEqual(ok, { value: 1, usage: { used: 1, limit: 5 } }); // the day stays on the server
+  await assert.rejects(metered({ app: 'a', uid: 'u', limits: {}, meter }, async () => { throw new Error('down'); }));
+  await assert.rejects(metered({ app: 'a', uid: 'u', limits: {}, meter }, async () => { throw Object.assign(new Error('cut off'), { billed: true }); }));
+  assert.deepEqual(refunds, [['a', 'u', '2026-01-01']]);
+});
