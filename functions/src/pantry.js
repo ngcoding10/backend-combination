@@ -15,15 +15,16 @@ const STAPLES = 'salt, black pepper, olive or neutral oil, butter, garlic, onion
 /** Food ingredients the site scores 0. Regenerate with `npm run --silent export:zero-list` in the recipes repo and paste the output into data/pantry-zero-list.json. */
 export const ZERO_LIST = JSON.parse(readFileSync(new URL('../data/pantry-zero-list.json', import.meta.url), 'utf8'));
 
+// Generous outer bounds so an oversized request is refused before any work; the values are trimmed further in parseRecipeRequest.
 export const RecipeRequestSchema = z.object({
-  ingredients: z.array(z.string()),
+  ingredients: z.array(z.string().max(500)).max(1000),
   meal: z.enum(MEALS),
   servings: z.number(),
   maxMinutes: z.number(),
-  diets: z.array(z.string()),
+  diets: z.array(z.string().max(500)).max(100),
   strict: z.boolean(),
   avoidZero: z.boolean(),
-  note: z.string(),
+  note: z.string().max(20000),
 });
 
 export const GeneratedRecipeSchema = z.object({
