@@ -95,8 +95,15 @@ test('pantry: only the owner reads and writes, with bounds', async () => {
 });
 test('pantry: saved recipes belong to their owner', async () => {
   const r = doc(db('alice'), 'pantry_users', 'alice', 'recipes', 'r1');
-  await assertSucceeds(setDoc(r, { recipe: { title: 'Eggs' }, request: null, createdAt: ts() }));
+  const request = { ingredients: ['eggs'], meal: 'breakfast', servings: 2, maxMinutes: 20, diets: [], strict: false, avoidZero: true, note: '' };
   await assertFails(setDoc(r, { recipe: { title: 'x'.repeat(201) }, request: null, createdAt: ts() }));
+  await assertFails(setDoc(r, { recipe: { title: 'Eggs' }, request: null, createdAt: new Date(Date.now() + 864e5) })); // client-chosen date
+  await assertFails(setDoc(r, { recipe: { title: 'Eggs', ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, 1])) }, request: null, createdAt: ts() }));
+  await assertFails(setDoc(r, { recipe: { title: 'Eggs' }, request: 'big', createdAt: ts() }));
+  // the way the site saves: addDoc({ recipe, request, createdAt: serverTimestamp() })
+  await assertSucceeds(addDoc(collection(db('alice'), 'pantry_users', 'alice', 'recipes'), { recipe: { title: 'Eggs', servings: 2 }, request, createdAt: ts() }));
+  await assertSucceeds(setDoc(r, { recipe: { title: 'Eggs' }, request: null, createdAt: ts() }));
+  await assertFails(updateDoc(r, { recipe: { title: 'Changed' } })); // saved recipes are never edited
   await assertFails(getDoc(doc(db('bob'), 'pantry_users', 'alice', 'recipes', 'r1')));
   await assertFails(getDocs(collection(db('bob'), 'pantry_users', 'alice', 'recipes')));
   await assertSucceeds(deleteDoc(r));
@@ -301,6 +308,8 @@ test('palette: meal history is owner-only and bounded', async () => {
   await assertFails(setDoc(doc(db('alice'), 'palette_users', 'alice', 'meals', 'm3'), { ...meal, picks: [0, 1, 2, 3] }));
   await assertFails(setDoc(doc(db('alice'), 'palette_users', 'alice', 'meals', 'm3'), { ...meal, title: 'x'.repeat(81) }));
   await assertFails(setDoc(doc(db('alice'), 'palette_users', 'alice', 'meals', 'm3'), { ...meal, photo: 'base64…' }));
+  await assertFails(setDoc(doc(db('alice'), 'palette_users', 'alice', 'meals', 'm3'), { ...meal, createdAt: new Date(Date.now() + 864e5) }));
+  await assertSucceeds(setDoc(m, meal)); // the site's fallback when an update fails: save the whole meal again
   await assertFails(deleteDoc(doc(db('bob'), 'palette_users', 'alice', 'meals', 'm1')));
   await assertSucceeds(deleteDoc(m));
 });

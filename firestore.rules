@@ -63,14 +63,16 @@ service cloud.firestore {
         && request.resource.data.pantry.size() <= 200
         && request.resource.data.updatedAt == request.time;
 
+      // Saved once (the site never edits a saved recipe), stamped with the server time.
       match /recipes/{recipeId} {
         allow read, delete: if isMe(uid);
-        allow create, update: if isMe(uid)
+        allow create: if isMe(uid)
           && request.resource.data.keys().hasOnly(['recipe', 'request', 'createdAt'])
           && request.resource.data.recipe is map
+          && request.resource.data.recipe.size() <= 30
           && text(request.resource.data.recipe.title, 200)
-          && (request.resource.data.request == null || request.resource.data.request is map)
-          && request.resource.data.createdAt is timestamp;
+          && (request.resource.data.request == null || (request.resource.data.request is map && request.resource.data.request.size() <= 20))
+          && request.resource.data.createdAt == request.time;
       }
     }
 
@@ -323,7 +325,8 @@ service cloud.firestore {
           && request.resource.data.picks is list && request.resource.data.picks.size() <= 3
           && (!('ordered' in request.resource.data) || (request.resource.data.ordered is list && request.resource.data.ordered.size() <= 12))
           && (!('ratings' in request.resource.data) || (request.resource.data.ratings is map && request.resource.data.ratings.size() <= 12))
-          && request.resource.data.createdAt is timestamp;
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.createdAt <= request.time;
       }
     }
 
