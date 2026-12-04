@@ -70,21 +70,24 @@ export const MAX_TEXT = 8000;
 export const MAX_DISHES = 80;
 const MAX_LIST = 12;
 
+// Generous outer bounds (the site sends at most 12 short items per list and 8,000 characters of text);
+// anything bigger is refused before any work is done. The values are then trimmed further below.
+const items = z.array(z.string().max(200)).max(50).optional();
 const ProfileInput = z.object({
-  likes: z.array(z.string()).optional(),
-  dislikes: z.array(z.string()).optional(),
-  diet: z.array(z.string()).optional(),
-  allergies: z.array(z.string()).optional(),
-  never: z.array(z.string()).optional(),
+  likes: items,
+  dislikes: items,
+  diet: items,
+  allergies: items,
+  never: items,
   spice: z.number().optional(),
   adventure: z.number().optional(),
   rounds: z.number().optional(),
 }).optional();
 const ReadInput = z.object({
-  image: z.string().optional().nullable(),
-  text: z.string().optional().nullable(),
+  image: z.string().max(MAX_IMAGE_B64 + 100).optional().nullable(),
+  text: z.string().max(MAX_TEXT * 4).optional().nullable(),
   profile: ProfileInput,
-  context: z.object({ note: z.string().optional() }).optional().nullable(),
+  context: z.object({ note: z.string().max(2000).optional() }).optional().nullable(),
 });
 
 const list = (v, n = 60) => [...new Set((v ?? []).map((s) => clean(s, n).toLowerCase()).filter(Boolean))].slice(0, MAX_LIST);
@@ -96,7 +99,8 @@ export function parseReadRequest(data) {
   if (!r.success) throw new UserFacingError('invalid-argument', 'That request was not understood. Reload the page and try again.');
   const v = r.data;
   const image = typeof v.image === 'string' && v.image.length ? v.image : null;
-  if (image && (image.length > MAX_IMAGE_B64 || !/^[A-Za-z0-9+/]+=*$/.test(image))) throw new UserFacingError('invalid-argument', 'That photo is too large or not a JPEG. Try again.');
+  // base64 of a JPEG always starts with "/9j/" (the FF D8 FF start-of-image bytes); the site only sends JPEG
+  if (image && (image.length > MAX_IMAGE_B64 || !image.startsWith('/9j/') || !/^[A-Za-z0-9+/]+=*$/.test(image))) throw new UserFacingError('invalid-argument', 'That photo is too large or not a JPEG. Try again.');
   const text = clean(String(v.text ?? '').replace(/[\r\n\t]+/g, ' / '), MAX_TEXT);
   if (!image && !text) throw new UserFacingError('invalid-argument', 'There is no menu photo or text to read.');
   const p = v.profile ?? {};
@@ -206,13 +210,17 @@ export const SessionSchema = z.object({
 });
 export const SESSION_LIMITS = { perUser: 300, total: 20000 }; // writes per person (or network address) and for everyone, per day
 
-/** Who is counted for the per-person cap: the uid when signed in, else a one-way hash of the address (never stored as is). */
-export function callerKey(uid, ip, day) {
+/**
+ * Who is counted for the per-person cap: the uid when signed in, else a one-way hash of the address
+ * (never stored as is). The hash is salted with a server-only secret, because an unsalted hash of an
+ * IPv4 address and a date can be reversed by trying every address.
+ */
+export function callerKey(uid, ip, day, salt = '') {
   if (uid) return `u-${uid}`;
-  return `ip-${createHash('sha256').update(`${day}|${ip ?? 'unknown'}`).digest('hex').slice(0, 24)}`;
+  return `ip-${createHash('sha256').update(`${salt}|${day}|${ip || 'unknown'}`).digest('hex').slice(0, 24)}`;
 }
 
-/** deps: { db, meter, FieldValue, day, limits? } — data: { id, session } or { id, remove: true } */
+/** deps: { db, meter, FieldValue, day, salt?(): Promise<string>, limits? } — data: { id, session } or { id, remove: true } */
 export async function handleShareSession(uid, ip, data, deps) {
   const id = typeof data?.id === 'string' && ID.test(data.id) ? data.id : null;
   if (!id) throw new UserFacingError('invalid-argument', 'That session was not understood.');
@@ -220,7 +228,7 @@ export async function handleShareSession(uid, ip, data, deps) {
   const r = remove ? null : SessionSchema.safeParse(data.session);
   if (r && !r.success) throw new UserFacingError('invalid-argument', 'That session was not understood.');
   try {
-    await deps.meter.consume('palette_share', callerKey(uid, ip, deps.day), deps.limits ?? SESSION_LIMITS);
+    await deps.meter.consume('palette_share', callerKey(uid, ip, deps.day, deps.salt ? await deps.salt() : ''), deps.limits ?? SESSION_LIMITS);
   } catch (e) {
     if (e instanceof UserFacingError && e.code === 'resource-exhausted') throw new UserFacingError('resource-exhausted', 'Too many saves today. Your answers are still kept on this device.');
     throw e;

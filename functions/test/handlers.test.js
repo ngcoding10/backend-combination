@@ -1,5 +1,6 @@
 // Function logic with a fake model and an in-memory meter: `npm test` (no emulator needed).
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { UserFacingError } from '../src/errors.js';
 import { handleCheckLabel, handleGenerateRecipe, parseRecipeRequest, ZERO_LIST } from '../src/pantry.js';
@@ -15,7 +16,11 @@ function fakeDeps(app, { perUser = 2, total = 100, fail = false } = {}) {
   return {
     calls, counts,
     limits: { perUser, total },
-    async ask(args) { calls.push(args); if (fail) throw Object.assign(new Error('overloaded'), { status: 529 }); return structuredClone(fakeAnswer(args.schema, app)); },
+    async ask(args) {
+      calls.push(args);
+      if (fail) throw Object.assign(new Error('overloaded'), { status: 529 });
+      return structuredClone(fakeAnswer(args.schema, app));
+    },
     meter: {
       async consume(a, uid, { perUser }) {
         const n = counts.get(k(a, uid)) ?? 0;
@@ -110,12 +115,20 @@ test('errors shown to people never include internals', () => {
 });
 
 // ───────── MyPalette ─────────
-const menuReq = { image: 'QUJD', profile: { likes: ['peanut', 'Peanut', 'noodles'], allergies: ['peanut', 'plutonium'], diet: ['vegetarian', 'carnivore'], never: ['cilantro'], spice: 9, adventure: 1, rounds: 4 } };
+const JPEG = '/9j/4AAQSkZJRgABAQ=='; // base64 of the first bytes of a JPEG file
+const menuReq = { image: JPEG, profile: { likes: ['peanut', 'Peanut', 'noodles'], allergies: ['peanut', 'plutonium'], diet: ['vegetarian', 'carnivore'], never: ['cilantro'], spice: 9, adventure: 1, rounds: 4 } };
 test('palette: requests are validated, cleaned and bounded', () => {
   assert.throws(() => parseReadRequest({}), code('invalid-argument'));
   assert.throws(() => parseReadRequest({ image: 'not base64!' }), code('invalid-argument'));
-  assert.throws(() => parseReadRequest({ image: 'A'.repeat(3_000_001) }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ image: '/9j/' + 'A'.repeat(3_000_000) }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ image: 'A'.repeat(10_000_000) }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ image: 'iVBORw0KGgo=' }), code('invalid-argument')); // a PNG, sent as if it were JPEG
   assert.throws(() => parseReadRequest({ text: 'x', profile: { likes: 'peanut' } }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ text: 'x', profile: { likes: Array(51).fill('a') } }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ text: 'x', profile: { never: ['x'.repeat(201)] } }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ text: 'x'.repeat(32_001) }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ text: 'x', context: { note: 'x'.repeat(2001) } }), code('invalid-argument'));
+  assert.ok(parseReadRequest({ image: JPEG }).image);
   const r = parseReadRequest(menuReq);
   assert.deepEqual(r.profile.likes, ['peanut', 'noodles']);
   assert.deepEqual(r.profile.allergies, ['peanut']);
@@ -150,6 +163,11 @@ test('palette: a failed reading is refunded', async () => {
   await assert.rejects(handleReadMenu('u1', { text: 'menu' }, d));
   assert.equal(d.counts.get('palette:u1'), 0);
 });
+test('palette: the per-person daily cap is 10 (as on the site), with a global daily cap', async () => {
+  const env = readFileSync(new URL('../.env', import.meta.url), 'utf8');
+  assert.match(env, /^PALETTE_DAILY_PER_USER=10$/m); // matches DAILY_SCAN_LIMIT in the mypalette site (js/cloud.js)
+  assert.match(env, /^PALETTE_DAILY_TOTAL=\d+$/m);
+});
 test('palette: the fake menu matches the output schema the model must follow', () => {
   assert.ok(MenuReadSchema.safeParse(fakeAnswer(null, 'palette')).success);
   assert.ok(!DishTagsSchema.safeParse({ ...fakeAnswer(null, 'palette').dishes[0].tags, carb: 'pasta' }).success);
@@ -179,5 +197,7 @@ test('palette: consented sessions are validated, anonymous, capped and can be wi
   await assert.rejects(handleShareSession(null, '1.2.3.4', { id, session }, deps), (e) => e.code === 'resource-exhausted' && /kept on this device/.test(e.message));
   assert.deepEqual(await handleShareSession(null, '5.6.7.8', { id, session }, deps), { saved: 1 }); // another address has its own cap
   assert.notEqual(callerKey(null, '1.2.3.4', 'd1'), callerKey(null, '1.2.3.4', 'd2'));
+  assert.notEqual(callerKey(null, '1.2.3.4', 'd1', 'salt-a'), callerKey(null, '1.2.3.4', 'd1', 'salt-b')); // salted
   assert.equal(callerKey('u9', '1.2.3.4', 'd1'), 'u-u9');
 });
+

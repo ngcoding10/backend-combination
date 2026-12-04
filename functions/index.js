@@ -42,6 +42,12 @@ const callable = { region: REGION, cors: CORS, enforceAppCheck: !EMULATOR, maxIn
 const ai = (secret) => ({ ...callable, secrets: [secret], timeoutSeconds: 120, memory: '512MiB' });
 
 const meter = firestoreMeter(db, FieldValue);
+// GeoHistory's store also keeps the server-only salt (config/geo_salt) used to hash network addresses.
+const geoStore = firestoreGeoStore(db, FieldValue);
+// The caller's address, for the per-address caps of the functions that work signed out: the last
+// X-Forwarded-For entry is the one Google's front end added (earlier ones, and req.ip with 'trust proxy',
+// can be typed by the caller); it is only ever hashed with a secret salt and the day, never stored.
+const callerIp = (raw) => String(raw?.headers?.['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean).at(-1) || raw?.ip || '';
 // In the emulator, with no real key, the model is replaced by a canned answer (tests only).
 const asker = (secret, app) => (EMULATOR && process.env.FAKE_AI === '1')
   ? async ({ schema }) => (await import('./test/fake-model.js')).fakeAnswer(schema, app)
@@ -72,7 +78,7 @@ const paletteDeps = () => ({ ask: asker(PALETTE_ANTHROPIC_KEY, 'palette'), meter
 export const paletteReadMenu = onCall({ ...ai(PALETTE_ANTHROPIC_KEY), timeoutSeconds: 300 }, (req) => run('paletteReadMenu', () => handleReadMenu(req.auth?.uid, req.data, paletteDeps())));
 // Anonymous training sessions, only from people who ticked the consent box. Works signed out too;
 // App Check plus a per-address daily cap keep scripts out. No AI, no secret.
-export const paletteShareSession = onCall({ ...callable, timeoutSeconds: 30 }, (req) => run('paletteShareSession', () => handleShareSession(req.auth?.uid, req.rawRequest?.ip, req.data, { db, meter, FieldValue, day: utcDay() })));
+export const paletteShareSession = onCall({ ...callable, timeoutSeconds: 30 }, (req) => run('paletteShareSession', () => handleShareSession(req.auth?.uid, callerIp(req.rawRequest), req.data, { db, meter, FieldValue, day: utcDay(), salt: () => geoStore.salt() })));
 
 const trigger = (document) => ({ document, region: REGION, maxInstances: 5 });
 const ev = (e) => ({ before: e.data?.before?.data?.() ?? undefined, after: (e.data?.after ?? e.data)?.data?.() ?? undefined, id: Object.values(e.params)[0], now: new Date(e.time) });
@@ -90,10 +96,6 @@ export const moviRebuildStats = onSchedule({ schedule: 'every 60 minutes', regio
 // ───────── GeoHistory ─────────
 // Reader suggestions: no sign-in, so App Check plus a honeypot, a minimum time on the form and daily caps
 // (per salted one-day hash of the address, and for everyone) keep scripts out. Admin view: allow-listed uids only.
-const geoStore = firestoreGeoStore(db, FieldValue);
-// The caller's address: the last X-Forwarded-For entry is the one Google's front end added (earlier ones can be
-// typed by the caller); it is only ever hashed with a secret salt and the day, never stored.
-const callerIp = (raw) => String(raw?.headers?.['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean).at(-1) || raw?.ip || '';
 export const geoSuggest = onCall({ ...callable, timeoutSeconds: 30 }, (req) => run('geoSuggest', () => handleSuggest(callerIp(req.rawRequest), req.data,
   { store: geoStore, meter, day: utcDay(), limits: { perIp: GEO_SUGGEST_PER_IP.value(), total: GEO_SUGGEST_TOTAL.value() } }), 'The suggestion could not be saved. Try again in a minute.'));
 export const geoAdminSuggestions = onCall({ ...callable, timeoutSeconds: 60 }, (req) => run('geoAdminSuggestions', () => handleAdmin(req.auth?.uid, req.data,
