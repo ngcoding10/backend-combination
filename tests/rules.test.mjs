@@ -127,6 +127,13 @@ test('whyb: profile needs your own account username', async () => {
   await assertFails(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), { username: 'bob', friends: [] }));
   await assertFails(setDoc(doc(db('carol'), 'whyb_profiles', 'carol'), { username: 'carol', friends: [] })); // no account
   await assertSucceeds(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), { username: 'alice', friends: [] }));
+  // friends' browsers read these fields: numbers must be numbers, lists must be lists
+  const good = { username: 'alice', friends: [], name: 'Al', stats: { countries: 3, territories: 1, states: 2, cities: 9, wonders: 1, world: 1.5, continents: 2 }, visited: { c: ['FR'], s: ['GAZ+00?'], l: ['eiffel'], ci: [{ i: 1, n: 'Paris', c: 'FR' }] } };
+  await assertSucceeds(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), good));
+  await assertFails(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), { ...good, stats: { ...good.stats, countries: '<b>9</b>' } }));
+  await assertFails(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), { ...good, visited: { ...good.visited, c: 'FR' } }));
+  await assertFails(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), { ...good, visited: { ...good.visited, c: Array(401).fill('FR') } }));
+  await assertSucceeds(setDoc(doc(db('alice'), 'whyb_profiles', 'alice'), { username: 'alice', friends: [] }));
 });
 test('whyb: profiles are hidden from non-friends', async () => {
   await whybPair();

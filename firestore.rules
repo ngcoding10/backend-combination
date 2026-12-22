@@ -89,6 +89,20 @@ service cloud.firestore {
     }
 
     // Friends-only profile: username, stats and visited places.
+    // Friends' browsers read these, so numbers must be numbers and lists must be lists.
+    function whybStats(s) {
+      return s is map && s.size() <= 20
+        && s.get('countries', 0) is number && s.get('territories', 0) is number && s.get('states', 0) is number
+        && s.get('cities', 0) is number && s.get('wonders', 0) is number && s.get('world', 0) is number
+        && s.get('continents', 0) is number;
+    }
+    function whybVisited(v) {
+      return v is map && v.size() <= 10
+        && v.get('c', []) is list && v.get('c', []).size() <= 400
+        && v.get('s', []) is list && v.get('s', []).size() <= 6000
+        && v.get('l', []) is list && v.get('l', []).size() <= 2000
+        && v.get('ci', []) is list && v.get('ci', []).size() <= 4000;
+    }
     match /whyb_profiles/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || request.auth.uid in resource.data.friends);
 
@@ -98,8 +112,8 @@ service cloud.firestore {
         && request.resource.data.friends.size() <= 500
         && request.resource.data.username == accountName(uid)
         && (!('name' in request.resource.data) || text(request.resource.data.name, 40))
-        && (!('stats' in request.resource.data) || request.resource.data.stats is map)
-        && (!('visited' in request.resource.data) || request.resource.data.visited is map);
+        && (!('stats' in request.resource.data) || whybStats(request.resource.data.stats))
+        && (!('visited' in request.resource.data) || whybVisited(request.resource.data.visited));
 
       // Someone else may only add or remove THEMSELVES in your friends list:
       //  - add: only when you sent them a friend request (they are accepting it)

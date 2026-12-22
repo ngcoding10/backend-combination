@@ -34,7 +34,7 @@ Functions: `pantryGenerateRecipe(RecipeRequest) → { recipe, usage }`,
 | Path | Fields |
 |---|---|
 | `whyb_users/{uid}` | `book` (JSON string), `settings` (JSON string), `name`, `updatedAt` (server time). Owner only. |
-| `whyb_profiles/{uid}` | `username` (must equal the account's), `name`, `stats`, `visited`, `friends`: uid[], `updatedAt`. Read: owner and friends. |
+| `whyb_profiles/{uid}` | `username` (must equal the account's), `name`, `stats` (numbers only), `visited` (lists `c`, `s`, `l`, `ci`), `friends`: uid[], `updatedAt`. Read: owner and friends. |
 | `whyb_requests/{to}_{from}` | the receiver must have a `whyb_profiles` doc. `from`, `to`, `fromName` (sender's username), `toName`, `createdAt` (server time) |
 
 ## Movi (`movi_`)
