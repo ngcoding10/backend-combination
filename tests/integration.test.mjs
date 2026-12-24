@@ -128,14 +128,16 @@ test('palette: menu reading needs sign-in, is limited per day; sessions are shar
   assert.deepEqual(await anon.call('paletteShareSession', { id, remove: true }), { removed: true });
 
   const erin = await person(`erin-${run}@example.com`);
-  const first = await erin.core.call('paletteReadMenu', { text: 'Pad thai, green curry', profile: { allergies: ['peanut'], spice: 2 } });
+  const first = await erin.core.call('paletteReadMenu', { text: 'Pad thai, green curry', profile: { allergies: ['peanut'], spice: 2, tolerates: ['shallots'], calories: 0 } });
   assert.equal(first.menu.cuisineGuess, 'Thai');
   assert.ok(first.menu.dishes.length >= 5 && first.menu.picks.length <= 3);
   assert.deepEqual(first.usage, { used: 1, limit: 10 });
   for (let i = 1; i < 10; i++) await erin.core.call('paletteReadMenu', { text: 'menu' });
   await assert.rejects(erin.core.call('paletteReadMenu', { text: 'menu' }), (e) => e.code === 'resource-exhausted' && /10 AI requests/.test(e.message));
 
-  await F.setDoc(F.doc(erin.db, 'palette_users', erin.uid), { intake: {}, weights: {}, history: '[]', updatedAt: F.serverTimestamp() });
+  const intake = { v: 2, tolerates: [{ t: 'shallots', k: 'food:shallot', s: 'ok' }], calories: 0 };
+  await F.setDoc(F.doc(erin.db, 'palette_users', erin.uid), { intake, weights: {}, history: '[]', updatedAt: F.serverTimestamp() });
+  assert.deepEqual((await F.getDocFromServer(F.doc(erin.db, 'palette_users', erin.uid))).get('intake'), intake);
   await F.addDoc(F.collection(erin.db, 'palette_users', erin.uid, 'meals'), { dishes: [], picks: [], createdAt: F.serverTimestamp() });
   const res = await erin.core.deleteMyData('palette');
   assert.deepEqual(res, { deleted: ['palette'], accountDeleted: true });

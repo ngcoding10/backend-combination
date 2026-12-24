@@ -184,7 +184,12 @@ training works with no setup (`?train=1` is the link the owner sends to testers)
 - New intake flow 27 Nov (`ebe07b7`): typed likes/dislikes/allergies chips with spelling correction (`js/foods.js`),
   allergy hard filter (`js/rules.js`), 26 menus, guess-then-pick up to 25. Synthetic hit rate 62% at 10 menus vs 57% no learning.
 - Connected 27 Nov: secret `PALETTE_ANTHROPIC_KEY` exists, web app registered, config + App Check key in `js/config.js`.
-- Repo is public and Pages is on (owner, 27 Nov). Owner still has to: create the Claude workspace + key + secret, register a
-  fourth web app and add it to App Check, turn on Pages. Then fill `js/config.js` and merge the backend branch.
+- Setup is complete: key, web app, App Check key in `js/config.js`, Pages. The `mypalette` branch is fully in `main`; nothing is left to
+  merge from it. Last full deploy checked: 22 Dec, rules and both palette functions.
+- 24 Dec: checked against the site's real payloads. The rules already accept `tolerates` (foods you can live with) and `calories`
+  (inside `intake`, 15 of 20 keys). `paletteReadMenu` now takes both as their own `profile` fields. Until the site sends them
+  (`profileForServer` in its `js/learner.js`), it still tucks them into likes/dislikes, where 12 dislikes push the tolerated foods out.
+- Automated browsers fail App Check on the live sites (403 "App attestation failed", GeoHistory's page too), so a real phone is the only live test.
+- Watch: a very long menu (about 80 dishes) is estimated to come close to the 16,000-token answer cap; if cut off, it fails and still counts.
 - Never tested with real Claude or a real camera. Learner hit rates so far are on synthetic people only; the real
   test is `tools/evaluate.mjs` on exported tester sessions.

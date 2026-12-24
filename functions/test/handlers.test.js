@@ -140,6 +140,20 @@ test('palette: requests are validated, cleaned and bounded', () => {
   assert.equal(t.image, null);
   assert.match(t.text, /Pad thai \$12 \/ Green curry/);
 });
+test('palette: foods they can live with and the calorie choice reach the prompt as their own lines', async () => {
+  const d = fakeDeps('palette', { perUser: 9 });
+  const prompt = async (profile) => { await handleReadMenu('u1', { text: 'Pad thai', profile }, d); return d.calls.at(-1).content.at(-1).text; };
+  const dislikes = Array.from({ length: 12 }, (_, i) => `food ${i}`); // a full dislikes list no longer pushes them out
+  const full = await prompt({ dislikes, tolerates: ['Shallots', 'shallots', 'tofu'], calories: 0 });
+  assert.match(full, /Can live with .*: shallots, tofu\n/);
+  assert.match(full, /Tends to avoid: .*food 11\n/);
+  assert.match(full, /Usually goes for: lighter/);
+  assert.match(await prompt({ calories: 2 }), /Usually goes for: hearty/);
+  for (const p of [{}, { calories: 3 }, { tolerates: [] }]) assert.doesNotMatch(await prompt(p), /Can live with|Usually goes for/); // older copies of the site send neither
+  assert.equal(parseReadRequest({ text: 'x', profile: { calories: 99 } }).profile.calories, 3);
+  assert.throws(() => parseReadRequest({ text: 'x', profile: { tolerates: 'tofu' } }), code('invalid-argument'));
+  assert.throws(() => parseReadRequest({ text: 'x', profile: { calories: 'light' } }), code('invalid-argument'));
+});
 test('palette: reading a menu needs sign-in, is metered, and tidies the answer', async () => {
   const d = fakeDeps('palette', { perUser: 2 });
   await assert.rejects(handleReadMenu(undefined, menuReq, d), code('unauthenticated'));

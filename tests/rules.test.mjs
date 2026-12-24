@@ -302,6 +302,16 @@ test('palette: the taste profile is owner-only, with a fixed shape and size limi
   await assertFails(deleteDoc(doc(db('bob'), 'palette_users', 'alice')));
   await assertSucceeds(deleteDoc(mine));
 });
+test('palette: the full intake the site saves is accepted, with foods you can live with and the calorie choice', async () => {
+  const mine = doc(db('alice'), 'palette_users', 'alice');
+  const chips = (n) => Array.from({ length: n }, (_, i) => ({ t: `food ${i}`, k: i % 2 ? `food:${i}` : null, s: i % 2 ? 'ok' : 'unknown' }));
+  // every key of the site's intake (js/store.js in the mypalette repo), lists at their 40-item maximum
+  const intake = { v: 2, name: '', likes: chips(40), tolerates: chips(40), dislikes: chips(40), restrictions: chips(40), cuisineChips: chips(40), calories: 0, spice: 2, adventure: 1, at: Date.now(), diet: ['vegetarian'], allergies: ['peanut'], never: ['cilantro'], cuisines: ['thai'] };
+  for (const calories of [0, 1, 2, 3]) await assertSucceeds(setDoc(mine, paletteProfile({ intake: { ...intake, calories } })));
+  await assertSucceeds(setDoc(mine, paletteProfile({ intake: { ...intake, tolerates: [] } })));
+  await assertFails(setDoc(mine, { ...paletteProfile(), tolerates: [], calories: 0 })); // they belong inside intake
+  await assertFails(setDoc(mine, paletteProfile({ intake: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`k${i}`, 0])) })));
+});
 test('palette: meal history is owner-only and bounded', async () => {
   const meal = { title: 'Thai place', cuisine: 'Thai', dishes: [{ name: 'Pad thai' }], picks: [0], ordered: [0], ratings: { 0: true }, createdAt: ts() };
   const m = doc(db('alice'), 'palette_users', 'alice', 'meals', 'm1');

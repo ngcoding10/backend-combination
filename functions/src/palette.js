@@ -75,12 +75,14 @@ const MAX_LIST = 12;
 const items = z.array(z.string().max(200)).max(50).optional();
 const ProfileInput = z.object({
   likes: items,
+  tolerates: items, // foods they can live with: a small minus, not a dislike
   dislikes: items,
   diet: items,
   allergies: items,
   never: items,
   spice: z.number().optional(),
   adventure: z.number().optional(),
+  calories: z.number().optional(), // 0 lighter, 1 balanced, 2 hearty, 3 no preference (as in the site's js/learner.js)
   rounds: z.number().optional(),
 }).optional();
 const ReadInput = z.object({
@@ -108,10 +110,10 @@ export function parseReadRequest(data) {
     image,
     text,
     profile: {
-      likes: list(p.likes), dislikes: list(p.dislikes), never: list(p.never),
+      likes: list(p.likes), tolerates: list(p.tolerates), dislikes: list(p.dislikes), never: list(p.never),
       diet: list(p.diet, 30).filter((d) => DIET_RULES.includes(d)),
       allergies: list(p.allergies, 30).filter((a) => ALLERGENS.includes(a)),
-      spice: int(p.spice, 0, 3, 1), adventure: int(p.adventure, 0, 2, 1), rounds: int(p.rounds, 0, 1000, 0),
+      spice: int(p.spice, 0, 3, 1), adventure: int(p.adventure, 0, 2, 1), calories: int(p.calories, 0, 3, 3), rounds: int(p.rounds, 0, 1000, 0),
     },
     note: clean(v.context?.note, 200),
   };
@@ -119,6 +121,7 @@ export function parseReadRequest(data) {
 
 const SPICE = ['no heat at all', 'mild only', 'medium heat', 'very hot'];
 const ADVENTURE = ['familiar food', 'a bit of both', 'adventurous food'];
+const CALORIES = ['lighter, lower-calorie dishes', 'balanced dishes, neither very light nor very heavy', 'hearty, filling dishes', ''];
 
 export function menuPrompt(req) {
   const p = req.profile;
@@ -140,7 +143,7 @@ About the diner (from their own answers and the dishes they picked in training r
 - Never eats: ${p.never.join(', ') || 'nothing listed'}
 - Spice: ${SPICE[p.spice]}. Likes ${ADVENTURE[p.adventure]}.
 - Tends to like: ${p.likes.join(', ') || 'not known yet'}
-- Tends to avoid: ${p.dislikes.join(', ') || 'not known yet'}${req.note ? `\n- Note from the diner: ${req.note}` : ''}`;
+- Tends to avoid: ${p.dislikes.join(', ') || 'not known yet'}${p.tolerates.length ? `\n- Can live with (not a favourite, but fine; only a small minus): ${p.tolerates.join(', ')}` : ''}${CALORIES[p.calories] ? `\n- Usually goes for: ${CALORIES[p.calories]}` : ''}${req.note ? `\n- Note from the diner: ${req.note}` : ''}`;
   return { system, user };
 }
 
